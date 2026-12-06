@@ -1,14 +1,54 @@
-# wacli source snapshots
+# wacli for Brief
 
-These local snapshots contain the Brief-maintained wacli source for the 2 pinned platforms. Each `source/` folder contains the upstream MIT `LICENSE`. The folders contain no Git history or executable release assets.
+This repository contains the version of the WhatsApp CLI that [Brief](https://github.com/mmarco/brief) uses. The [Brief helper lock](https://github.com/mmarco/brief/blob/main/wacli.lock.json) pins a separate release for each platform. From a Brief checkout, run `npm run install:wacli` to download and verify the helper automatically. For a manual download, use the commands for your platform in an empty directory. Both releases are public.
 
-| Platform | Source | Exact pin |
+## macOS
+
+Download the universal binary archive and its checksum from [brief-v0.19.0.6](https://github.com/mmarco/brief-wacli/releases/tag/brief-v0.19.0.6). Continue when `shasum` reports `OK` for the archive.
+
+```sh
+release='https://github.com/mmarco/brief-wacli/releases/download/brief-v0.19.0.6'
+archive='wacli_0.19.0-brief.6_universal_darwin_all.tar.gz'
+curl -fL -o "$archive" "$release/$archive" &&
+  curl -fL -o checksums.txt "$release/checksums.txt" &&
+  shasum -a 256 -c checksums.txt
+```
+
+For packaging, the same release also provides the source input. Run this in the same shell to verify it against the source SHA-256 in Brief’s lock.
+
+```sh
+source_archive='wacli-bca6d4c0bdff7c6bc6739e8e7d5cd00e45238dc1-source-input.tar.gz'
+source_sha='ebfe43074ef87fc9938121df03011f666ebfbf6398716cf91ddac515c4750f72'
+curl -fL -o "$source_archive" "$release/$source_archive" &&
+  printf '%s  %s\n' "$source_sha" "$source_archive" | shasum -a 256 -c -
+```
+
+## Windows ARM64
+
+Use PowerShell to download the files from [brief-v0.19.0.5-windows-arm64-70bbdb0e](https://github.com/mmarco/brief-wacli/releases/tag/brief-v0.19.0.5-windows-arm64-70bbdb0e) and check each one against `SHA256SUMS`. The ZIP contains the Windows binary. The source-input archive is used for packaging. The release also includes the original build record, `checksums-windows-arm64.txt`.
+
+```powershell
+$release = 'https://github.com/mmarco/brief-wacli/releases/download/brief-v0.19.0.5-windows-arm64-70bbdb0e'
+$files = @(
+    'wacli_0.19.0-brief.5_windows_arm64_70bbdb0e.zip'
+    'wacli-3aeaf6ae1a55f8b58b340b6eb2f785b1333ac649-source-input.tar.gz'
+    'checksums-windows-arm64.txt'
+)
+Invoke-WebRequest -UseBasicParsing "$release/SHA256SUMS" -OutFile SHA256SUMS -ErrorAction Stop
+$manifest = Get-Content -LiteralPath SHA256SUMS -ErrorAction Stop
+foreach ($file in $files) {
+    Invoke-WebRequest -UseBasicParsing "$release/$file" -OutFile $file -ErrorAction Stop
+    $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash
+    if ($manifest -notcontains "$hash  $file") { throw "Checksum mismatch for $file" }
+    Write-Output "Verified $file"
+}
+```
+
+## Source and build records
+
+| Platform | Source used by Brief | Build records |
 | --- | --- | --- |
-| macOS | `macos/source/` | `brief-v0.19.0.6`, commit `bca6d4c0bdff7c6bc6739e8e7d5cd00e45238dc1` |
-| Windows ARM64 | `windows-arm64/source/` | `brief-v0.19.0.5-windows-arm64-70bbdb0e`, base commit `3aeaf6ae1a55f8b58b340b6eb2f785b1333ac649`, plus the pinned patch |
+| macOS | [Source tree](macos/source/) at `bca6d4c0bdff7c6bc6739e8e7d5cd00e45238dc1` | [Helper lock and release checksum](macos/provenance/) |
+| Windows ARM64 | [Patched source tree](windows-arm64/source/) based on `3aeaf6ae1a55f8b58b340b6eb2f785b1333ac649` | [Base source manifest, patch and build lock](windows-arm64/provenance/) · [Rebuild instructions](windows-arm64/provenance/REPRODUCE-windows-arm64.md) |
 
-The Windows `source/` folder contains the patched build input. The source manifest in `windows-arm64/provenance/` describes the base Git tree. The patch and build lock describe the change from that tree. The Windows provenance folder also contains the release build instructions, toolchain lock, and checksum record.
-
-The macOS provenance folder contains Brief's helper lock and the release checksum record. The source folder matches the pinned Git tree. The release archive hash matches the helper lock. This snapshot does not claim a local rebuild of the macOS executable.
-
-For the macOS pin, read `macos/provenance/wacli.lock.json` and `macos/provenance/checksums.txt`. For the Windows ARM64 pin, read `windows-arm64/provenance/wacli.source.lock.json`, `wacli.build.lock.json`, `wacli-win32-arm64.patch`, and `REPRODUCE-windows-arm64.md` in that folder. Keep this snapshot local until the full review approves a destination.
+Both source trees include the upstream MIT license. [macOS license](macos/source/LICENSE) · [Windows license](windows-arm64/source/LICENSE)
