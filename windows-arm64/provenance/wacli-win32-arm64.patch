@@ -1,0 +1,1572 @@
+diff --git a/cmd/wacli/brief_adapter_test.go b/cmd/wacli/brief_adapter_test.go
+index 45b6aafc..77594b3e 100644
+--- a/cmd/wacli/brief_adapter_test.go
++++ b/cmd/wacli/brief_adapter_test.go
+@@ -31,7 +31,10 @@ type briefRecordingWA struct {
+ 	sent                   []*waProto.Message
+ }
+ 
+-func testBriefIdentity(value int64) *int64 { return &value }
++func testBriefIdentity(value int64) *briefops.FileIdentityNumber {
++	identity := briefops.FileIdentityNumber(value)
++	return &identity
++}
+ 
+ func (f *briefRecordingWA) LinkedJID() string                      { return "14155550001@s.whatsapp.net" }
+ func (f *briefRecordingWA) ReserveBriefMessageID() types.MessageID { return "native-1" }
+@@ -161,18 +164,23 @@ func TestBriefLegacyFileReceiptReplaysWithoutFileOpenOrProvider(t *testing.T) {
+ func TestBriefFileIdentityWireRejectsPartialFractionalAndUnsafeNumbers(t *testing.T) {
+ 	req := briefAdapterRequest()
+ 	req.Kind, req.Text, req.Mentions = "file", "", nil
+-	req.File = &briefops.File{Path: "/owned/file", SHA256: strings.Repeat("a", 64), Size: 4, Name: "a.txt", MIME: "text/plain", Presentation: "document", ExpectedDevice: testBriefIdentity(42), ExpectedInode: testBriefIdentity(84)}
++	req.File = &briefops.File{Path: filepath.Join(t.TempDir(), "file"), SHA256: strings.Repeat("a", 64), Size: 4, Name: "a.txt", MIME: "text/plain", Presentation: "document", ExpectedDevice: testBriefIdentity(42), ExpectedInode: testBriefIdentity(84)}
+ 	valid, err := json.Marshal(req)
+ 	if err != nil {
+ 		t.Fatal(err)
+ 	}
+-	for _, change := range []struct{ old, replacement string }{
++	changes := []struct{ old, replacement string }{
+ 		{`"expectedDevice":42,`, ""},
+ 		{`,"expectedInode":84`, ""},
+ 		{`"expectedDevice":42`, `"expectedDevice":1.5`},
+-		{`"expectedDevice":42`, `"expectedDevice":9007199254740992`},
+ 		{`"expectedInode":84`, `"expectedInode":0`},
+-	} {
++		{`"expectedInode":84`, `"expectedInode":18446744073709551616`},
++		{`"expectedDevice":42`, `"expectedDevice":-1`},
++	}
++	if runtime.GOOS != "windows" {
++		changes = append(changes, struct{ old, replacement string }{`"expectedDevice":42`, `"expectedDevice":9007199254740992`})
++	}
++	for _, change := range changes {
+ 		wire := strings.Replace(string(valid), change.old, change.replacement, 1)
+ 		if wire == string(valid) {
+ 			t.Fatalf("wire fixture lacked %s", change.old)
+@@ -184,9 +192,6 @@ func TestBriefFileIdentityWireRejectsPartialFractionalAndUnsafeNumbers(t *testin
+ }
+ 
+ func TestBriefAdapterForeignSameByteInodeFailsBeforeUpload(t *testing.T) {
+-	if runtime.GOOS == "windows" {
+-		t.Skip("file dispatch fails closed on Windows")
+-	}
+ 	path := filepath.Join(t.TempDir(), "wacli.db")
+ 	ledger, err := briefops.Open(path)
+ 	if err != nil {
+@@ -200,11 +205,7 @@ func TestBriefAdapterForeignSameByteInodeFailsBeforeUpload(t *testing.T) {
+ 	if err := os.WriteFile(staged, []byte("same bytes"), 0600); err != nil {
+ 		t.Fatal(err)
+ 	}
+-	info, err := os.Stat(staged)
+-	if err != nil {
+-		t.Fatal(err)
+-	}
+-	device, inode := fileIdentityForTest(info)
++	device, inode := fileIdentityForTest(t, staged)
+ 	hash := sha256.Sum256([]byte("same bytes"))
+ 	req := briefAdapterRequest()
+ 	req.Kind, req.Text, req.Mentions = "file", "", nil
+@@ -226,9 +227,6 @@ func TestBriefAdapterForeignSameByteInodeFailsBeforeUpload(t *testing.T) {
+ }
+ 
+ func TestBriefAdapterFileUploadBoundaryAndPartialGroup(t *testing.T) {
+-	if runtime.GOOS == "windows" {
+-		t.Skip("file dispatch fails closed on Windows")
+-	}
+ 	path := filepath.Join(t.TempDir(), "wacli.db")
+ 	ledger, err := briefops.Open(path)
+ 	if err != nil {
+@@ -243,11 +241,7 @@ func TestBriefAdapterFileUploadBoundaryAndPartialGroup(t *testing.T) {
+ 		t.Fatal(err)
+ 	}
+ 	hash := sha256.Sum256(data)
+-	info, err := os.Stat(filePath)
+-	if err != nil {
+-		t.Fatal(err)
+-	}
+-	device, inode := fileIdentityForTest(info)
++	device, inode := fileIdentityForTest(t, filePath)
+ 	req := briefAdapterRequest()
+ 	req.Kind, req.Text, req.Mentions = "file", "", nil
+ 	req.File = &briefops.File{Path: filePath, SHA256: hex.EncodeToString(hash[:]), Size: int64(len(data)), Name: "note.txt", MIME: "text/plain", Presentation: "document", ExpectedDevice: &device, ExpectedInode: &inode}
+diff --git a/cmd/wacli/brief_erase_test.go b/cmd/wacli/brief_erase_test.go
+index 7158ad57..ce2406dc 100644
+--- a/cmd/wacli/brief_erase_test.go
++++ b/cmd/wacli/brief_erase_test.go
+@@ -349,7 +349,7 @@ func TestBriefEraseMessageRefusesSymlinkedMedia(t *testing.T) {
+ 		t.Fatal(err)
+ 	}
+ 	link := filepath.Join(filepath.Dir(f.media), "linked.jpg")
+-	if err := os.Symlink(outside, link); err != nil {
++	if err := createBriefEraseLink(outside, link); err != nil {
+ 		t.Fatal(err)
+ 	}
+ 	if _, err := runBriefEraseCLI(t, f.dir, eraseRequestJSON(eraseTestMessage, eraseTestBinding)); err == nil {
+diff --git a/cmd/wacli/brief_file_unix.go b/cmd/wacli/brief_file_unix.go
+index cf74ece4..f6223fc7 100644
+--- a/cmd/wacli/brief_file_unix.go
++++ b/cmd/wacli/brief_file_unix.go
+@@ -10,7 +10,7 @@ import (
+ 	"golang.org/x/sys/unix"
+ )
+ 
+-func briefFileIdentityMatches(opened os.FileInfo, file briefops.File) bool {
++func briefFileIdentityMatches(_ *os.File, opened os.FileInfo, file briefops.File) bool {
+ 	if file.ExpectedDevice == nil || file.ExpectedInode == nil || *file.ExpectedDevice < 0 || *file.ExpectedInode <= 0 {
+ 		return false
+ 	}
+diff --git a/cmd/wacli/brief_file_windows.go b/cmd/wacli/brief_file_windows.go
+index 1b2bf157..a53dbf5b 100644
+--- a/cmd/wacli/brief_file_windows.go
++++ b/cmd/wacli/brief_file_windows.go
+@@ -3,16 +3,161 @@
+ package main
+ 
+ import (
++	"encoding/binary"
+ 	"fmt"
+ 	"os"
++	"path/filepath"
++	"strings"
+ 
+ 	"github.com/openclaw/wacli/internal/briefops"
++	"golang.org/x/sys/windows"
+ )
+ 
+-func briefFileIdentityMatches(_ os.FileInfo, _ briefops.File) bool { return false }
++type briefWindowsFileFacts struct {
++	volume    uint64
++	id        [16]byte
++	device    uint64
++	inode     uint64
++	size      uint64
++	modified  uint64
++	directory bool
++	finalPath string
++}
++
++func briefWindowsRefusal() error { return fmt.Errorf("unverified staged Windows file") }
++
++func briefWindowsPath(path string) string {
++	path = strings.TrimPrefix(path, "\\\\?\\")
++	return strings.ToLower(strings.ReplaceAll(path, "/", "\\"))
++}
++
++func briefWindowsFacts(handle windows.Handle) (briefWindowsFileFacts, error) {
++	var out briefWindowsFileFacts
++	var info windows.ByHandleFileInformation
++	if err := windows.GetFileInformationByHandle(handle, &info); err != nil {
++		return out, briefWindowsRefusal()
++	}
++	if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
++		return out, briefWindowsRefusal()
++	}
++	var id [24]byte
++	// FILE_ID_INFO contains the full64 volume serial and128-bit file identity.
++	if err := windows.GetFileInformationByHandleEx(handle, 18, &id[0], uint32(len(id))); err != nil {
++		return out, briefWindowsRefusal()
++	}
++	out.volume = binary.LittleEndian.Uint64(id[:8])
++	copy(out.id[:], id[8:])
++	out.device = uint64(info.VolumeSerialNumber)
++	out.inode = uint64(info.FileIndexHigh)<<32 | uint64(info.FileIndexLow)
++	// The existing wire carries uint64 IDs. Refuse unsupported128-bit projections.
++	if binary.LittleEndian.Uint64(out.id[8:]) != 0 || binary.LittleEndian.Uint64(out.id[:8]) != out.inode || out.inode == 0 {
++		return out, briefWindowsRefusal()
++	}
++	out.size = uint64(info.FileSizeHigh)<<32 | uint64(info.FileSizeLow)
++	out.modified = uint64(info.LastWriteTime.HighDateTime)<<32 | uint64(info.LastWriteTime.LowDateTime)
++	out.directory = info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0
++	buffer := make([]uint16, 32768)
++	n, err := windows.GetFinalPathNameByHandle(handle, &buffer[0], uint32(len(buffer)), 0)
++	if err != nil || n == 0 || n >= uint32(len(buffer)) {
++		return out, briefWindowsRefusal()
++	}
++	out.finalPath = windows.UTF16ToString(buffer[:n])
++	return out, nil
++}
++
++func briefWindowsPathFacts(path string) (briefWindowsFileFacts, error) {
++	var out briefWindowsFileFacts
++	name, err := windows.UTF16PtrFromString(path)
++	if err != nil {
++		return out, briefWindowsRefusal()
++	}
++	handle, err := windows.CreateFile(name, windows.FILE_READ_ATTRIBUTES, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT|windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
++	if err != nil {
++		return out, briefWindowsRefusal()
++	}
++	defer windows.CloseHandle(handle)
++	out, err = briefWindowsFacts(handle)
++	if err != nil {
++		return out, err
++	}
++	buffer := make([]uint16, 32768)
++	n, err := windows.GetLongPathName(name, &buffer[0], uint32(len(buffer)))
++	if err != nil || n == 0 || n >= uint32(len(buffer)) || briefWindowsPath(windows.UTF16ToString(buffer[:n])) != briefWindowsPath(out.finalPath) {
++		return out, briefWindowsRefusal()
++	}
++	return out, nil
++}
++
++func briefWindowsSameFile(a, b briefWindowsFileFacts) bool {
++	return a.volume == b.volume && a.id == b.id && briefWindowsPath(a.finalPath) == briefWindowsPath(b.finalPath)
++}
++
++func briefFileIdentityMatches(fileHandle *os.File, opened os.FileInfo, file briefops.File) bool {
++	if file.ExpectedDevice == nil || file.ExpectedInode == nil || *file.ExpectedInode == 0 {
++		return false
++	}
++	facts, err := briefWindowsFacts(windows.Handle(fileHandle.Fd()))
++	return err == nil && !facts.directory && facts.device == *file.ExpectedDevice && facts.inode == *file.ExpectedInode && facts.size == uint64(opened.Size())
++}
+ 
+-// File dispatch fails closed until a no-follow handle implementation is
+-// available on Windows; text and groups retain their supported seams.
+-func openBriefFileNoFollow(_ string) (*os.File, error) {
+-	return nil, fmt.Errorf("no-follow staged file open unavailable")
++func openBriefFileNoFollow(path string) (*os.File, error) {
++	volume := filepath.VolumeName(path)
++	if len(volume) != 2 || volume[1] != ':' || !((volume[0] >= 'a' && volume[0] <= 'z') || (volume[0] >= 'A' && volume[0] <= 'Z')) || !filepath.IsAbs(path) || len(path) > 4096 || strings.Contains(path[2:], ":") {
++		return nil, briefWindowsRefusal()
++	}
++	parts := strings.Split(strings.ReplaceAll(path[3:], "/", "\\"), "\\")
++	for _, part := range parts {
++		if part == "" || part == "." || part == ".." {
++			return nil, briefWindowsRefusal()
++		}
++	}
++	type snapshot struct {
++		path  string
++		facts briefWindowsFileFacts
++	}
++	before := make([]snapshot, 0, len(parts))
++	cursor := volume + "\\"
++	for i, part := range parts {
++		cursor = filepath.Join(cursor, part)
++		facts, err := briefWindowsPathFacts(cursor)
++		if err != nil || (i < len(parts)-1 && !facts.directory) || (i == len(parts)-1 && facts.directory) {
++			return nil, briefWindowsRefusal()
++		}
++		before = append(before, snapshot{cursor, facts})
++	}
++	name, err := windows.UTF16PtrFromString(path)
++	if err != nil {
++		return nil, briefWindowsRefusal()
++	}
++	handle, err := windows.CreateFile(name, windows.GENERIC_READ, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
++	if err != nil {
++		return nil, briefWindowsRefusal()
++	}
++	file := os.NewFile(uintptr(handle), path)
++	if file == nil {
++		windows.CloseHandle(handle)
++		return nil, briefWindowsRefusal()
++	}
++	verified := false
++	defer func() {
++		if !verified {
++			file.Close()
++		}
++	}()
++	held, err := briefWindowsFacts(handle)
++	original := before[len(before)-1].facts
++	if err != nil || held.directory || !briefWindowsSameFile(held, original) || held.size != original.size || held.modified != original.modified {
++		return nil, briefWindowsRefusal()
++	}
++	for i, previous := range before {
++		after, err := briefWindowsPathFacts(previous.path)
++		if err != nil || !briefWindowsSameFile(after, previous.facts) {
++			return nil, briefWindowsRefusal()
++		}
++		if i == len(before)-1 && (after.size != held.size || after.modified != held.modified || after.directory) {
++			return nil, briefWindowsRefusal()
++		}
++	}
++	verified = true
++	return file, nil
+ }
+diff --git a/cmd/wacli/brief_provider.go b/cmd/wacli/brief_provider.go
+index b988458c..706dccf8 100644
+--- a/cmd/wacli/brief_provider.go
++++ b/cmd/wacli/brief_provider.go
+@@ -176,7 +176,7 @@ func readBriefFile(file briefops.File) ([]byte, error) {
+ 	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(before, opened) {
+ 		return nil, fmt.Errorf("staged file replaced")
+ 	}
+-	if !briefFileIdentityMatches(opened, file) {
++	if !briefFileIdentityMatches(f, opened, file) {
+ 		return nil, fmt.Errorf("staged file identity changed")
+ 	}
+ 	data, err := io.ReadAll(io.LimitReader(f, file.Size+1))
+diff --git a/cmd/wacli/brief_provider_identity_unix_test.go b/cmd/wacli/brief_provider_identity_unix_test.go
+index 6ac30209..b6688e05 100644
+--- a/cmd/wacli/brief_provider_identity_unix_test.go
++++ b/cmd/wacli/brief_provider_identity_unix_test.go
+@@ -13,7 +13,12 @@ import (
+ 	"github.com/openclaw/wacli/internal/briefops"
+ )
+ 
+-func fileIdentityForTest(info os.FileInfo) (int64, int64) {
++func fileIdentityForTest(t *testing.T, path string) (int64, int64) {
++	t.Helper()
++	info, err := os.Stat(path)
++	if err != nil {
++		t.Fatal(err)
++	}
+ 	stat := info.Sys().(*syscall.Stat_t)
+ 	return int64(stat.Dev), int64(stat.Ino)
+ }
+@@ -71,3 +76,5 @@ func TestBriefFileOpenBindsAcceptedDescriptorIdentity(t *testing.T) {
+ 		t.Fatal("changed digest accepted")
+ 	}
+ }
++
++func createBriefEraseLink(target, link string) error { return os.Symlink(target, link) }
+diff --git a/cmd/wacli/brief_provider_identity_windows_test.go b/cmd/wacli/brief_provider_identity_windows_test.go
+index a0a438fb..0ac97641 100644
+--- a/cmd/wacli/brief_provider_identity_windows_test.go
++++ b/cmd/wacli/brief_provider_identity_windows_test.go
+@@ -2,6 +2,30 @@
+ 
+ package main
+ 
+-import "os"
++import (
++	"os"
++	"os/exec"
++	"path/filepath"
+ 
+-func fileIdentityForTest(_ os.FileInfo) (int64, int64) { return 0, 0 }
++	"github.com/openclaw/wacli/internal/briefops"
++	"golang.org/x/sys/windows"
++	"testing"
++)
++
++func fileIdentityForTest(t *testing.T, path string) (briefops.FileIdentityNumber, briefops.FileIdentityNumber) {
++	t.Helper()
++	file, err := openBriefFileNoFollow(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer file.Close()
++	facts, err := briefWindowsFacts(windows.Handle(file.Fd()))
++	if err != nil {
++		t.Fatal(err)
++	}
++	return facts.device, facts.inode
++}
++
++func createBriefEraseLink(target, link string) error {
++	return exec.Command(filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe"), "/d", "/c", "mklink", "/J", link, filepath.Dir(target)).Run()
++}
+diff --git a/cmd/wacli/brief_test.go b/cmd/wacli/brief_test.go
+index 5ef62198..e452cb95 100644
+--- a/cmd/wacli/brief_test.go
++++ b/cmd/wacli/brief_test.go
+@@ -43,11 +43,12 @@ func TestUploadStatusRequiresSettledHelperLock(t *testing.T) {
+ 		t.Fatal(err)
+ 	}
+ 	defer ledger.Close()
+-	req := briefops.Request{ProtocolVersion: 1, OperationID: "op", AuthorizationID: "auth", AccountJID: "1@s.whatsapp.net", StoreBinding: "store", Kind: "file", TargetJID: "2@s.whatsapp.net", File: &briefops.File{Path: "/owned/file", SHA256: strings.Repeat("a", 64), Size: 4, Name: "x.txt", MIME: "text/plain", Presentation: "document", ExpectedDevice: testBriefIdentity(1), ExpectedInode: testBriefIdentity(2)}}
++	req := briefops.Request{ProtocolVersion: 1, OperationID: "op", AuthorizationID: "auth", AccountJID: "1@s.whatsapp.net", StoreBinding: "store", Kind: "file", TargetJID: "2@s.whatsapp.net", File: &briefops.File{Path: filepath.Join(t.TempDir(), "file"), SHA256: strings.Repeat("a", 64), Size: 4, Name: "x.txt", MIME: "text/plain", Presentation: "document", ExpectedDevice: testBriefIdentity(1), ExpectedInode: testBriefIdentity(2)}}
+ 	owner, err := lock.Acquire(store)
+ 	if err != nil {
+ 		t.Fatal(err)
+ 	}
++	t.Cleanup(func() { _ = owner.Release() })
+ 	if _, err := ledger.BeginUpload(req, "native"); err != nil {
+ 		t.Fatal(err)
+ 	}
+diff --git a/cmd/wacli/messages_read.go b/cmd/wacli/messages_read.go
+index 5b2b1e26..9a9f83b5 100644
+--- a/cmd/wacli/messages_read.go
++++ b/cmd/wacli/messages_read.go
+@@ -6,6 +6,7 @@ import (
+ 	"os"
+ 	"time"
+ 
++	"github.com/openclaw/wacli/internal/fsutil"
+ 	"github.com/openclaw/wacli/internal/out"
+ 	"github.com/openclaw/wacli/internal/store"
+ 	"github.com/spf13/cobra"
+@@ -374,11 +375,17 @@ func newMessagesExportCmd(flags *rootFlags) *cobra.Command {
+ 
+ 			dst := os.Stdout
+ 			if output != "" {
+-				f, err := os.OpenFile(output, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
++				f, err := os.OpenFile(output, os.O_WRONLY|os.O_CREATE, 0o600)
+ 				if err != nil {
+ 					return err
+ 				}
+ 				defer f.Close()
++				if err := fsutil.SetPrivateFileMode(f, 0600); err != nil {
++					return err
++				}
++				if err := f.Truncate(0); err != nil {
++					return err
++				}
+ 				dst = f
+ 			}
+ 
+diff --git a/cmd/wacli/messages_test.go b/cmd/wacli/messages_test.go
+index 878cfb23..979179bc 100644
+--- a/cmd/wacli/messages_test.go
++++ b/cmd/wacli/messages_test.go
+@@ -5,6 +5,7 @@ import (
+ 	"context"
+ 	"database/sql"
+ 	"encoding/json"
++	"github.com/openclaw/wacli/internal/testdata/testsupport"
+ 	"os"
+ 	"path/filepath"
+ 	"strings"
+@@ -510,9 +511,7 @@ func TestMessagesExportCommandAppliesDateFilters(t *testing.T) {
+ 	if err != nil {
+ 		t.Fatalf("Stat: %v", err)
+ 	}
+-	if got := info.Mode().Perm(); got != 0o600 {
+-		t.Fatalf("output mode = %04o, want 0600", got)
+-	}
++	testsupport.AssertPrivateMode(t, output, info, 0600)
+ 	var got struct {
+ 		Success bool `json:"success"`
+ 		Data    struct {
+diff --git a/cmd/wacli/root_test.go b/cmd/wacli/root_test.go
+index ec45e672..439e2e70 100644
+--- a/cmd/wacli/root_test.go
++++ b/cmd/wacli/root_test.go
+@@ -154,6 +154,8 @@ func isolateAccountConfigHome(t *testing.T) {
+ 	t.Helper()
+ 	home := t.TempDir()
+ 	t.Setenv("HOME", home)
++	t.Setenv("USERPROFILE", home)
++	t.Setenv("APPDATA", home)
+ 	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
+ 	t.Setenv(config.EnvStoreDir, "")
+ }
+diff --git a/cmd/wacli/send_helpers_test.go b/cmd/wacli/send_helpers_test.go
+index a9c5770c..928276b6 100644
+--- a/cmd/wacli/send_helpers_test.go
++++ b/cmd/wacli/send_helpers_test.go
+@@ -5,6 +5,7 @@ import (
+ 	"context"
+ 	"errors"
+ 	"fmt"
++	"github.com/openclaw/wacli/internal/testdata/testsupport"
+ 	"os"
+ 	"path/filepath"
+ 	"strings"
+@@ -128,9 +129,7 @@ func TestWarnRapidSendIfNeededWarnsAndUpdatesMarker(t *testing.T) {
+ 	if err != nil {
+ 		t.Fatalf("stat marker: %v", err)
+ 	}
+-	if got := info.Mode().Perm(); got != 0o600 {
+-		t.Fatalf("marker mode = %04o, want 0600", got)
+-	}
++	testsupport.AssertPrivateMode(t, filepath.Join(dir, lastSendAttemptFile), info, 0600)
+ }
+ 
+ func TestWarnRapidSendIfNeededSkipsOldOrInvalidMarker(t *testing.T) {
+diff --git a/cmd/wacli/windows_file_open_test.go b/cmd/wacli/windows_file_open_test.go
+new file mode 100644
+index 00000000..a3f05c80
+--- /dev/null
++++ b/cmd/wacli/windows_file_open_test.go
+@@ -0,0 +1,67 @@
++//go:build windows
++
++package main
++
++import (
++	"io"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"testing"
++)
++
++func TestWindowsBriefOpenHoldsVerifiedBytes(t *testing.T) {
++	root := t.TempDir()
++	path := filepath.Join(root, "original.txt")
++	if err := os.WriteFile(path, []byte("original"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	file, err := openBriefFileNoFollow(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer file.Close()
++	if err := os.Rename(path, path+".held"); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.WriteFile(path, []byte("replaced"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	bytes, err := io.ReadAll(file)
++	if err != nil || string(bytes) != "original" {
++		t.Fatalf("held descriptor: %q %v", bytes, err)
++	}
++}
++
++func TestWindowsBriefOpenRefusesPathAliasesAndJunctions(t *testing.T) {
++	root, outside := t.TempDir(), t.TempDir()
++	path := filepath.Join(root, "original.txt")
++	if err := os.WriteFile(path, []byte("original"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.WriteFile(path+":stream", []byte("stream"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	t.Chdir(root)
++	for _, candidate := range []string{filepath.VolumeName(root) + "original.txt", path + ":stream", "\\\\server\\share\\file.txt", "\\\\?\\" + path, "\\\\.\\" + path} {
++		if file, err := openBriefFileNoFollow(candidate); err == nil {
++			file.Close()
++			t.Fatalf("unsafe path accepted: %s", candidate)
++		}
++	}
++	if err := os.WriteFile(filepath.Join(outside, "foreign.txt"), []byte("foreign"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	junction := filepath.Join(root, "linked")
++	cmd := exec.Command(filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe"), "/d", "/c", "mklink", "/J", junction, outside)
++	if out, err := cmd.CombinedOutput(); err != nil {
++		t.Fatalf("native junction: %s %v", out, err)
++	}
++	if file, err := openBriefFileNoFollow(filepath.Join(junction, "foreign.txt")); err == nil {
++		file.Close()
++		t.Fatal("junction traversal accepted")
++	}
++	if bytes, err := os.ReadFile(filepath.Join(outside, "foreign.txt")); err != nil || string(bytes) != "foreign" {
++		t.Fatalf("foreign bytes changed: %q %v", bytes, err)
++	}
++}
+diff --git a/cmd/wacli/windows_native_contract_test.go b/cmd/wacli/windows_native_contract_test.go
+new file mode 100644
+index 00000000..103c820b
+--- /dev/null
++++ b/cmd/wacli/windows_native_contract_test.go
+@@ -0,0 +1,130 @@
++//go:build windows
++
++package main
++
++import (
++	"context"
++	"encoding/json"
++	"github.com/openclaw/wacli/internal/briefops"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"strings"
++	"testing"
++	"time"
++)
++
++func runNativeBriefContract(t *testing.T, executable, store, input string, args ...string) string {
++	t.Helper()
++	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
++	defer cancel()
++	command := exec.CommandContext(ctx, executable, append([]string{"--store", store}, args...)...)
++	command.WaitDelay = 5 * time.Second
++	home := t.TempDir()
++	values := map[string]string{"PATH": filepath.Join(os.Getenv("SystemRoot"), "System32"), "HOME": home, "USERPROFILE": home, "APPDATA": home, "LOCALAPPDATA": home, "TEMP": home, "TMP": home}
++	for _, value := range os.Environ() {
++		key := strings.SplitN(value, "=", 2)[0]
++		if _, replace := values[strings.ToUpper(key)]; !replace {
++			command.Env = append(command.Env, value)
++		}
++	}
++	for key, value := range values {
++		command.Env = append(command.Env, key+"="+value)
++	}
++	command.Stdin = strings.NewReader(input)
++	output, err := command.CombinedOutput()
++	if err != nil {
++		t.Fatalf("native helper %v: %v %s", args, err, output)
++	}
++	return string(output)
++}
++
++func TestWindowsNativeBriefExecutableContract(t *testing.T) {
++	executable := os.Getenv("BRIEF_WACLI_CONTRACT_EXE")
++	if executable == "" {
++		t.Skip("explicit owned candidate executable not supplied")
++	}
++	if !filepath.IsAbs(executable) {
++		t.Fatal("candidate must be absolute")
++	}
++	t.Run("version", func(t *testing.T) {
++		output := runNativeBriefContract(t, executable, t.TempDir(), "", "--version")
++		if !strings.Contains(output, "0.19.0-brief.5") {
++			t.Fatalf("version=%q", output)
++		}
++	})
++	commands := []struct {
++		args  []string
++		flags []string
++	}{
++		{[]string{"auth", "--help"}, []string{"--qr-format", "--idle-exit"}},
++		{[]string{"auth", "status", "--help"}, nil},
++		{[]string{"auth", "logout", "--help"}, nil},
++		{[]string{"sync", "--help"}, []string{"--once", "--presence-mode", "--idle-exit", "--max-reconnect"}},
++		{[]string{"history", "backfill", "--help"}, []string{"--chat", "--count", "--requests", "--wait", "--idle-exit"}},
++		{[]string{"media", "download", "--help"}, []string{"--chat", "--id", "--output"}},
++		{[]string{"media", "retry", "--help"}, []string{"--chat", "--before", "--limit", "--wait"}},
++		{[]string{"brief", "recipient-check", "--help"}, nil},
++		{[]string{"brief", "execute", "--help"}, nil},
++		{[]string{"brief", "operation-status", "--help"}, nil},
++		{[]string{"brief", "erase-message", "--help"}, nil},
++	}
++	for _, command := range commands {
++		t.Run(strings.Join(command.args, "_"), func(t *testing.T) {
++			output := runNativeBriefContract(t, executable, t.TempDir(), "", command.args...)
++			if !strings.Contains(output, "Usage:") {
++				t.Fatalf("missing command help: %q", output)
++			}
++			for _, flag := range command.flags {
++				if !strings.Contains(output, flag) {
++					t.Fatalf("missing flag %s", flag)
++				}
++			}
++		})
++	}
++	t.Run("uncertain-operation-is-read-only", func(t *testing.T) {
++		dir := t.TempDir()
++		ledger, err := briefops.Open(filepath.Join(dir, "wacli.db"))
++		if err != nil {
++			t.Fatal(err)
++		}
++		req := briefAdapterRequest()
++		if _, err := ledger.Begin(req, "native-pending"); err != nil {
++			t.Fatal(err)
++		}
++		if err := ledger.Close(); err != nil {
++			t.Fatal(err)
++		}
++		input, _ := json.Marshal(briefLookup{ProtocolVersion: 1, OperationID: req.OperationID, AccountJID: req.AccountJID, StoreBinding: req.StoreBinding})
++		output := runNativeBriefContract(t, executable, dir, string(input), "--read-only", "brief", "operation-status")
++		var result briefops.Result
++		if err := json.Unmarshal([]byte(output), &result); err != nil || result.State != "uncertain" {
++			t.Fatalf("status=%s err=%v", output, err)
++		}
++		reopened, err := briefops.Open(filepath.Join(dir, "wacli.db"))
++		if err != nil {
++			t.Fatal(err)
++		}
++		defer reopened.Close()
++		held, err := reopened.Status(req.OperationID)
++		if err != nil || held.State != "uncertain" {
++			t.Fatalf("held=%+v err=%v", held, err)
++		}
++	})
++	t.Run("erase-held-message-and-replay", func(t *testing.T) {
++		fixture := newBriefEraseStore(t)
++		input := eraseRequestJSON(eraseTestMessage, eraseTestBinding)
++		output := runNativeBriefContract(t, executable, fixture.dir, input, "brief", "erase-message")
++		if output != "{\"erased\":true,\"remaining\":0,\"checkpoint\":\"truncated\"}\n" {
++			t.Fatalf("erase=%q", output)
++		}
++		assertNoEraseMarker(t, fixture.dir)
++		if _, err := os.Stat(fixture.media); !os.IsNotExist(err) {
++			t.Fatalf("media survived: %v", err)
++		}
++		output = runNativeBriefContract(t, executable, fixture.dir, input, "brief", "erase-message")
++		if output != "{\"erased\":false,\"remaining\":0,\"checkpoint\":\"truncated\"}\n" {
++			t.Fatalf("erase replay=%q", output)
++		}
++	})
++}
+diff --git a/internal/app/heartbeat_test.go b/internal/app/heartbeat_test.go
+index a34bf163..83c09441 100644
+--- a/internal/app/heartbeat_test.go
++++ b/internal/app/heartbeat_test.go
+@@ -5,6 +5,7 @@ import (
+ 	"context"
+ 	"encoding/json"
+ 	"errors"
++	"github.com/openclaw/wacli/internal/testdata/testsupport"
+ 	"os"
+ 	"path/filepath"
+ 	"sync/atomic"
+@@ -231,9 +232,7 @@ func TestHeartbeatFileHasOwnerOnlyPermissions(t *testing.T) {
+ 	if err != nil {
+ 		t.Fatalf("stat heartbeat: %v", err)
+ 	}
+-	if perm := info.Mode().Perm(); perm != 0o600 {
+-		t.Fatalf("heartbeat file permissions = %o, want 0600", perm)
+-	}
++	testsupport.AssertPrivateMode(t, heartbeatPath, info, 0600)
+ }
+ 
+ func TestSyncFollowEmitsStaleEvent(t *testing.T) {
+diff --git a/internal/briefops/execute_test.go b/internal/briefops/execute_test.go
+index ad1c769f..7698564c 100644
+--- a/internal/briefops/execute_test.go
++++ b/internal/briefops/execute_test.go
+@@ -131,7 +131,7 @@ func TestAcknowledgedFileAndGroupReplayDoNotRepeatProviderMutation(t *testing.T)
+ 	provider := &countingProvider{}
+ 	file := textRequest()
+ 	file.Kind, file.Text = "file", ""
+-	file.File = &File{Path: "/owned/file", SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Size: 4, Name: "a.txt", MIME: "text/plain", Presentation: "document", ExpectedDevice: testIdentity(1), ExpectedInode: testIdentity(2)}
++	file.File = &File{Path: protocolTestPath("/owned/file"), SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Size: 4, Name: "a.txt", MIME: "text/plain", Presentation: "document", ExpectedDevice: testIdentity(1), ExpectedInode: testIdentity(2)}
+ 	group := textRequest()
+ 	group.OperationID, group.AuthorizationID = "group-1", "group-auth-1"
+ 	group.Kind, group.TargetJID, group.Text = "create-group", "", ""
+@@ -159,7 +159,7 @@ func TestFileUploadInterruptionBeforeDispatchIsSafeAndNotAutomaticallyRepeated(t
+ 	provider := &countingProvider{fileBeforeStart: true}
+ 	req := textRequest()
+ 	req.Kind, req.Text = "file", ""
+-	req.File = &File{Path: "/owned/file", SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Size: 4, Name: "a.txt", MIME: "text/plain", Presentation: "document", ExpectedDevice: testIdentity(1), ExpectedInode: testIdentity(2)}
++	req.File = &File{Path: protocolTestPath("/owned/file"), SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Size: 4, Name: "a.txt", MIME: "text/plain", Presentation: "document", ExpectedDevice: testIdentity(1), ExpectedInode: testIdentity(2)}
+ 	first, err := Execute(context.Background(), ledger, req, provider)
+ 	if err != nil {
+ 		t.Fatal(err)
+@@ -185,7 +185,7 @@ func TestFileInterruptionAfterNativeDispatchMarkerIsUncertain(t *testing.T) {
+ 	provider := &countingProvider{fileAfterStart: true}
+ 	req := textRequest()
+ 	req.Kind, req.Text = "file", ""
+-	req.File = &File{Path: "/owned/file", SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Size: 4, Name: "a.txt", MIME: "text/plain", Presentation: "document", ExpectedDevice: testIdentity(1), ExpectedInode: testIdentity(2)}
++	req.File = &File{Path: protocolTestPath("/owned/file"), SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Size: 4, Name: "a.txt", MIME: "text/plain", Presentation: "document", ExpectedDevice: testIdentity(1), ExpectedInode: testIdentity(2)}
+ 	first, err := Execute(context.Background(), ledger, req, provider)
+ 	if err != nil {
+ 		t.Fatal(err)
+diff --git a/internal/briefops/identity_number_other.go b/internal/briefops/identity_number_other.go
+new file mode 100644
+index 00000000..330b050c
+--- /dev/null
++++ b/internal/briefops/identity_number_other.go
+@@ -0,0 +1,11 @@
++//go:build !windows
++
++package briefops
++
++// Preserve the existing signed, JavaScript-safe acceptance contract on Mac and Unix.
++type FileIdentityNumber = int64
++
++func validFileIdentityNumbers(device, inode FileIdentityNumber) bool {
++	const maxSafeInteger = int64(1<<53 - 1)
++	return device >= 0 && device <= maxSafeInteger && inode > 0 && inode <= maxSafeInteger
++}
+diff --git a/internal/briefops/identity_number_windows.go b/internal/briefops/identity_number_windows.go
+new file mode 100644
+index 00000000..ae1f6223
+--- /dev/null
++++ b/internal/briefops/identity_number_windows.go
+@@ -0,0 +1,10 @@
++//go:build windows
++
++package briefops
++
++// FileIdentityNumber preserves the complete nonnegative native file-ID wire range.
++type FileIdentityNumber = uint64
++
++func validFileIdentityNumbers(device, inode FileIdentityNumber) bool {
++	return inode > 0
++}
+diff --git a/internal/briefops/ledger_test.go b/internal/briefops/ledger_test.go
+index 324018ed..bb450ddc 100644
+--- a/internal/briefops/ledger_test.go
++++ b/internal/briefops/ledger_test.go
+@@ -180,7 +180,7 @@ func TestActiveUploadCannotBeReportedAsSafeBeforeDispatch(t *testing.T) {
+ 	defer ledger.Close()
+ 	req := textRequest()
+ 	req.Kind, req.Text = "file", ""
+-	req.File = &File{Path: "/owned/file", SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Size: 4, Name: "a.txt", MIME: "text/plain", Presentation: "document", ExpectedDevice: testIdentity(1), ExpectedInode: testIdentity(2)}
++	req.File = &File{Path: protocolTestPath("/owned/file"), SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Size: 4, Name: "a.txt", MIME: "text/plain", Presentation: "document", ExpectedDevice: testIdentity(1), ExpectedInode: testIdentity(2)}
+ 	first, err := ledger.BeginUpload(req, "native-1")
+ 	if err != nil {
+ 		t.Fatal(err)
+diff --git a/internal/briefops/protocol.go b/internal/briefops/protocol.go
+index 274fbfe5..487e457d 100644
+--- a/internal/briefops/protocol.go
++++ b/internal/briefops/protocol.go
+@@ -36,14 +36,14 @@ type Quote struct {
+ }
+ 
+ type File struct {
+-	Path           string `json:"path"`
+-	SHA256         string `json:"sha256"`
+-	Size           int64  `json:"size"`
+-	Name           string `json:"name"`
+-	MIME           string `json:"mime"`
+-	Presentation   string `json:"presentation"`
+-	ExpectedDevice *int64 `json:"expectedDevice,omitempty"`
+-	ExpectedInode  *int64 `json:"expectedInode,omitempty"`
++	Path           string              `json:"path"`
++	SHA256         string              `json:"sha256"`
++	Size           int64               `json:"size"`
++	Name           string              `json:"name"`
++	MIME           string              `json:"mime"`
++	Presentation   string              `json:"presentation"`
++	ExpectedDevice *FileIdentityNumber `json:"expectedDevice,omitempty"`
++	ExpectedInode  *FileIdentityNumber `json:"expectedInode,omitempty"`
+ }
+ 
+ type Group struct {
+@@ -97,12 +97,11 @@ func (r Request) validate(requireFileIdentity bool) error {
+ 		if b, err := hex.DecodeString(r.File.SHA256); err != nil || len(b) != 32 {
+ 			return fmt.Errorf("invalid file digest")
+ 		}
+-		const maxSafeInteger = int64(1<<53 - 1)
+ 		device, inode := r.File.ExpectedDevice, r.File.ExpectedInode
+ 		if (device == nil) != (inode == nil) || (requireFileIdentity && device == nil) {
+ 			return fmt.Errorf("missing file identity")
+ 		}
+-		if device != nil && (*device < 0 || *device > maxSafeInteger || *inode <= 0 || *inode > maxSafeInteger) {
++		if device != nil && !validFileIdentityNumbers(*device, *inode) {
+ 			return fmt.Errorf("invalid file identity")
+ 		}
+ 		switch r.File.Presentation {
+diff --git a/internal/briefops/protocol_test.go b/internal/briefops/protocol_test.go
+index 97843945..eb7e502d 100644
+--- a/internal/briefops/protocol_test.go
++++ b/internal/briefops/protocol_test.go
+@@ -2,32 +2,39 @@ package briefops
+ 
+ import (
+ 	"encoding/json"
++	"runtime"
++	"strings"
+ 	"testing"
+ )
+ 
+-func testIdentity(value int64) *int64 { return &value }
++func testIdentity(value int64) *FileIdentityNumber {
++	identity := FileIdentityNumber(value)
++	return &identity
++}
+ 
+ func TestFreshFileRequiresSafeAcceptedIdentity(t *testing.T) {
+ 	req := textRequest()
+ 	req.Kind, req.Text = "file", ""
+-	req.File = &File{Path: "/owned/file", SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Size: 4, Name: "a.txt", MIME: "text/plain", Presentation: "document"}
++	req.File = &File{Path: protocolTestPath("/owned/file"), SHA256: strings.Repeat("a", 64), Size: 4, Name: "a.txt", MIME: "text/plain", Presentation: "document"}
+ 	if err := req.Validate(); err == nil {
+ 		t.Fatal("fresh file without accepted identity was allowed")
+ 	}
+-	for _, raw := range []string{
+-		`{"expectedDevice":-1,"expectedInode":1}`,
+-		`{"expectedDevice":1.5,"expectedInode":1}`,
+-		`{"expectedDevice":9007199254740992,"expectedInode":1}`,
+-		`{"expectedDevice":1,"expectedInode":0}`,
+-	} {
++	cases := []string{
++		"{\"expectedDevice\":-1,\"expectedInode\":1}",
++		"{\"expectedDevice\":1.5,\"expectedInode\":1}",
++		"{\"expectedDevice\":1,\"expectedInode\":0}",
++		"{\"expectedDevice\":1,\"expectedInode\":18446744073709551616}",
++	}
++	if runtime.GOOS != "windows" {
++		cases = append(cases, "{\"expectedDevice\":9007199254740992,\"expectedInode\":1}")
++	}
++	for _, raw := range cases {
+ 		var identity struct {
+-			ExpectedDevice *int64 `json:"expectedDevice"`
+-			ExpectedInode  *int64 `json:"expectedInode"`
++			ExpectedDevice *FileIdentityNumber
++			ExpectedInode  *FileIdentityNumber
+ 		}
+ 		if err := json.Unmarshal([]byte(raw), &identity); err != nil {
+-			if raw != `{"expectedDevice":1.5,"expectedInode":1}` {
+-				t.Fatalf("unexpected decode failure %s: %v", raw, err)
+-			}
++			// Signedness/range rejection at decoding is still rejection before dispatch.
+ 			continue
+ 		}
+ 		req.File.ExpectedDevice, req.File.ExpectedInode = identity.ExpectedDevice, identity.ExpectedInode
+@@ -111,6 +118,8 @@ func TestFileIdentityCanonicalDigestMatchesBrief(t *testing.T) {
+ 	if legacy != "5d97b4ff80749541490412e9e4567c704723272402a6d66095a8b718c0d2a761" {
+ 		t.Fatalf("legacy file digest changed: %s", legacy)
+ 	}
++	// Canonical bytes above remain the original cross-platform golden; native shape uses a native absolute path.
++	req.File.Path = protocolTestPath(req.File.Path)
+ 	if err := req.ValidateReplay(); err != nil {
+ 		t.Fatalf("legacy replay rejected: %v", err)
+ 	}
+@@ -122,7 +131,7 @@ func TestFileIdentityCanonicalDigestMatchesBrief(t *testing.T) {
+ func TestProtocolRejectsUnsupportedFileAndGroupFieldsBeforeDispatch(t *testing.T) {
+ 	file := textRequest()
+ 	file.Kind, file.Text = "file", ""
+-	file.File = &File{Path: "/owned/file", SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Size: 4, Name: "a.txt", MIME: "text/plain", Presentation: "unknown"}
++	file.File = &File{Path: protocolTestPath("/owned/file"), SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Size: 4, Name: "a.txt", MIME: "text/plain", Presentation: "unknown"}
+ 	if err := file.Validate(); err == nil {
+ 		t.Fatal("unknown file presentation accepted")
+ 	}
+diff --git a/internal/briefops/test_path_test.go b/internal/briefops/test_path_test.go
+new file mode 100644
+index 00000000..9b98bc8d
+--- /dev/null
++++ b/internal/briefops/test_path_test.go
+@@ -0,0 +1,11 @@
++package briefops
++
++import "path/filepath"
++
++func protocolTestPath(path string) string {
++	absolute, err := filepath.Abs(path)
++	if err != nil {
++		panic(err)
++	}
++	return absolute
++}
+diff --git a/internal/briefops/windows_identity_test.go b/internal/briefops/windows_identity_test.go
+new file mode 100644
+index 00000000..676c81ee
+--- /dev/null
++++ b/internal/briefops/windows_identity_test.go
+@@ -0,0 +1,34 @@
++//go:build windows
++
++package briefops
++
++import (
++	"encoding/json"
++	"path/filepath"
++	"strings"
++	"testing"
++)
++
++func TestWindowsFileIdentityRangeIsExact(t *testing.T) {
++	for _, inode := range []string{"9007199254740993", "9223372036854775809", "18446744073709551615"} {
++		raw := "{\"expectedDevice\":4294967295,\"expectedInode\":" + inode + "}"
++		var file File
++		if err := json.Unmarshal([]byte(raw), &file); err != nil {
++			t.Fatalf("decode exact native inode %s: %v", inode, err)
++		}
++		file.Path = filepath.Join(t.TempDir(), "owned.txt")
++		file.SHA256 = strings.Repeat("a", 64)
++		file.Size = 4
++		file.Name = "owned.txt"
++		file.MIME = "text/plain"
++		file.Presentation = "document"
++		request := Request{ProtocolVersion: 1, OperationID: "owned-operation", AuthorizationID: "owned-authorization", AccountJID: "14155552699@s.whatsapp.net", StoreBinding: "owned-binding", Kind: "file", TargetJID: "14155552671@s.whatsapp.net", File: &file}
++		if err := request.Validate(); err != nil {
++			t.Fatalf("validate exact native inode %s: %v", inode, err)
++		}
++		encoded, err := json.Marshal(file)
++		if err != nil || !strings.Contains(string(encoded), "\"expectedInode\":"+inode) {
++			t.Fatalf("native inode was not preserved: %s %v", encoded, err)
++		}
++	}
++}
+diff --git a/internal/config/config.go b/internal/config/config.go
+index 27d6135e..8a03a57c 100644
+--- a/internal/config/config.go
++++ b/internal/config/config.go
+@@ -4,6 +4,7 @@ import (
+ 	"bytes"
+ 	"errors"
+ 	"fmt"
++	"github.com/openclaw/wacli/internal/fsutil"
+ 	"io"
+ 	"os"
+ 	"path/filepath"
+@@ -169,7 +170,7 @@ func SaveAccountsConfig(path string, cfg *AccountsConfig) error {
+ 		_ = os.Remove(tmp)
+ 		return fmt.Errorf("write account config: %w", err)
+ 	}
+-	if err := f.Chmod(0o600); err != nil {
++	if err := fsutil.SetPrivateFileMode(f, 0o600); err != nil {
+ 		_ = f.Close()
+ 		_ = os.Remove(tmp)
+ 		return fmt.Errorf("chmod account config temp file: %w", err)
+@@ -182,7 +183,7 @@ func SaveAccountsConfig(path string, cfg *AccountsConfig) error {
+ 		_ = os.Remove(tmp)
+ 		return fmt.Errorf("replace account config: %w", err)
+ 	}
+-	_ = os.Chmod(path, 0o600)
++	_ = fsutil.SetPrivateMode(path, 0o600)
+ 	return nil
+ }
+ 
+diff --git a/internal/config/config_test.go b/internal/config/config_test.go
+index 76033efc..22a63f1c 100644
+--- a/internal/config/config_test.go
++++ b/internal/config/config_test.go
+@@ -39,8 +39,9 @@ func TestDefaultStoreDir(t *testing.T) {
+ 
+ func TestDefaultStoreDirFor(t *testing.T) {
+ 	t.Run("uses XDG_STATE_HOME on linux", func(t *testing.T) {
+-		got := defaultStoreDirFor("linux", "/home/alice", "/state", func(string) bool { return false })
+-		want := filepath.Join("/state", "wacli")
++		stateDir := filepath.Join(t.TempDir(), "state")
++		got := defaultStoreDirFor("linux", "/home/alice", stateDir, func(string) bool { return false })
++		want := filepath.Join(stateDir, "wacli")
+ 		if got != want {
+ 			t.Fatalf("defaultStoreDirFor = %q, want %q", got, want)
+ 		}
+diff --git a/internal/fsutil/permissions.go b/internal/fsutil/permissions.go
+index 05f52e62..f5a59f1d 100644
+--- a/internal/fsutil/permissions.go
++++ b/internal/fsutil/permissions.go
+@@ -3,6 +3,7 @@ package fsutil
+ import (
+ 	"fmt"
+ 	"os"
++	"runtime"
+ )
+ 
+ func EnsurePrivateDir(path string) error {
+@@ -16,13 +17,17 @@ func EnsurePrivateDir(path string) error {
+ 	if !info.IsDir() {
+ 		return fmt.Errorf("%s is not a directory", path)
+ 	}
+-	if err := os.Chmod(path, 0o700); err != nil {
++	if err := SetPrivateMode(path, 0o700); err != nil {
+ 		return fmt.Errorf("chmod dir: %w", err)
+ 	}
+ 	return nil
+ }
+ 
+ func EnsureWritableDir(path string) error {
++	var initialErr error
++	if runtime.GOOS == "windows" {
++		_, initialErr = os.Stat(path)
++	}
+ 	if err := os.MkdirAll(path, 0o700); err != nil {
+ 		return fmt.Errorf("create dir: %w", err)
+ 	}
+@@ -33,6 +38,11 @@ func EnsureWritableDir(path string) error {
+ 	if !info.IsDir() {
+ 		return fmt.Errorf("%s is not a directory", path)
+ 	}
++	if os.IsNotExist(initialErr) {
++		if err := SetPrivateMode(path, 0700); err != nil {
++			return err
++		}
++	}
+ 	f, err := os.CreateTemp(path, ".wacli-write-test-*")
+ 	if err != nil {
+ 		return fmt.Errorf("write test dir: %w", err)
+diff --git a/internal/fsutil/permissions_adversarial_windows_test.go b/internal/fsutil/permissions_adversarial_windows_test.go
+new file mode 100644
+index 00000000..212a8ced
+--- /dev/null
++++ b/internal/fsutil/permissions_adversarial_windows_test.go
+@@ -0,0 +1,72 @@
++//go:build windows
++
++package fsutil
++
++import (
++	"golang.org/x/sys/windows"
++	"os"
++	"path/filepath"
++	"runtime"
++	"testing"
++)
++
++func publicPrivacyFixture(t *testing.T, path string) {
++	t.Helper()
++	sd, err := windows.SecurityDescriptorFromString("D:P(A;;FA;;;WD)")
++	if err != nil {
++		t.Fatal(err)
++	}
++	acl, _, err := sd.DACL()
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil); err != nil {
++		t.Fatal(err)
++	}
++}
++func TestWindowsPrivateFileModeBindsHeldDescriptor(t *testing.T) {
++	root := t.TempDir()
++	original := filepath.Join(root, "original")
++	held := filepath.Join(root, "held")
++	if err := os.WriteFile(original, []byte("original"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	publicPrivacyFixture(t, original)
++	name, err := windows.UTF16PtrFromString(original)
++	if err != nil {
++		t.Fatal(err)
++	}
++	handle, err := windows.CreateFile(name, windows.GENERIC_READ|windows.GENERIC_WRITE, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
++	if err != nil {
++		t.Fatal(err)
++	}
++	file := os.NewFile(uintptr(handle), original)
++	defer file.Close()
++	if err := os.Rename(original, held); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.WriteFile(original, []byte("foreign"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	publicPrivacyFixture(t, original)
++	before, err := windows.GetNamedSecurityInfo(original, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := SetPrivateFileMode(file, 0600); err != nil {
++		t.Fatal(err)
++	}
++	runtime.KeepAlive(file)
++	assertPrivateWindows(t, held)
++	after, err := windows.GetNamedSecurityInfo(original, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if before.String() != after.String() {
++		t.Fatal("foreign path ACL changed")
++	}
++	bytes, err := os.ReadFile(original)
++	if err != nil || string(bytes) != "foreign" {
++		t.Fatalf("foreign bytes=%q err=%v", bytes, err)
++	}
++}
+diff --git a/internal/fsutil/permissions_test.go b/internal/fsutil/permissions_test.go
+index 34ff9a83..30d2fa3d 100644
+--- a/internal/fsutil/permissions_test.go
++++ b/internal/fsutil/permissions_test.go
+@@ -1,3 +1,5 @@
++//go:build !windows
++
+ package fsutil
+ 
+ import (
+diff --git a/internal/fsutil/permissions_windows_test.go b/internal/fsutil/permissions_windows_test.go
+new file mode 100644
+index 00000000..3e6aeb95
+--- /dev/null
++++ b/internal/fsutil/permissions_windows_test.go
+@@ -0,0 +1,129 @@
++//go:build windows
++
++package fsutil
++
++import (
++	"github.com/openclaw/wacli/internal/testdata/testsupport"
++	"golang.org/x/sys/windows"
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++func assertPrivateWindows(t *testing.T, path string) {
++	t.Helper()
++	info, err := os.Stat(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	testsupport.AssertPrivateMode(t, path, info, 0600)
++}
++func TestWindowsPrivateDirectories(t *testing.T) {
++	for _, existing := range []bool{false, true} {
++		t.Run(map[bool]string{false: "create", true: "repair"}[existing], func(t *testing.T) {
++			dir := filepath.Join(t.TempDir(), "private")
++			if existing {
++				if err := os.Mkdir(dir, 0755); err != nil {
++					t.Fatal(err)
++				}
++			}
++			if err := EnsurePrivateDir(dir); err != nil {
++				t.Fatal(err)
++			}
++			assertPrivateWindows(t, dir)
++		})
++	}
++	file := filepath.Join(t.TempDir(), "file")
++	if err := os.WriteFile(file, []byte("original"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	if err := EnsurePrivateDir(file); err == nil {
++		t.Fatal("file accepted as directory")
++	}
++}
++func TestWindowsPrivateWrites(t *testing.T) {
++	for _, atomic := range []bool{false, true} {
++		t.Run(map[bool]string{false: "ordinary", true: "atomic"}[atomic], func(t *testing.T) {
++			root := t.TempDir()
++			file := filepath.Join(root, "file")
++			write := WritePrivateFile
++			if atomic {
++				write = WritePrivateFileAtomic
++			}
++			for _, value := range []string{"old-secret", "new-secret"} {
++				if _, err := os.Stat(file); err == nil {
++					publicPrivacyFixture(t, file)
++				}
++				if err := write(file, []byte(value)); err != nil {
++					t.Fatal(err)
++				}
++				assertPrivateWindows(t, file)
++				bytes, err := os.ReadFile(file)
++				if err != nil || string(bytes) != value {
++					t.Fatalf("bytes=%q err=%v", bytes, err)
++				}
++			}
++			entries, err := os.ReadDir(root)
++			if err != nil || len(entries) != 1 {
++				t.Fatalf("temp files leaked: %v %v", entries, err)
++			}
++		})
++	}
++}
++func TestWindowsWritableDirectoryRetainsExistingACL(t *testing.T) {
++	dir := t.TempDir()
++	publicPrivacyFixture(t, dir)
++	before, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := EnsureWritableDir(dir); err != nil {
++		t.Fatal(err)
++	}
++	after, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if before.String() != after.String() {
++		t.Fatal("existing directory ACL changed")
++	}
++	created := filepath.Join(dir, "new")
++	if err := EnsureWritableDir(created); err != nil {
++		t.Fatal(err)
++	}
++	assertPrivateWindows(t, created)
++}
++func TestWindowsWritableDirectoryRefusesDeniedCreate(t *testing.T) {
++	dir := t.TempDir()
++	original, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
++	if err != nil {
++		t.Fatal(err)
++	}
++	oldACL, _, err := original.DACL()
++	if err != nil {
++		t.Fatal(err)
++	}
++	token, err := windows.GetCurrentProcessToken().GetTokenUser()
++	if err != nil {
++		t.Fatal(err)
++	}
++	sd, err := windows.SecurityDescriptorFromString("D:P(D;;0x2;;;" + token.User.Sid.String() + ")(A;;FA;;;" + token.User.Sid.String() + ")")
++	if err != nil {
++		t.Fatal(err)
++	}
++	acl, _, err := sd.DACL()
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil); err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() {
++		if err := windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.UNPROTECTED_DACL_SECURITY_INFORMATION, nil, nil, oldACL, nil); err != nil {
++			t.Error(err)
++		}
++	})
++	if err := EnsureWritableDir(dir); err == nil {
++		t.Fatal("write-denied directory accepted")
++	}
++}
+diff --git a/internal/fsutil/private_other.go b/internal/fsutil/private_other.go
+new file mode 100644
+index 00000000..36b49a87
+--- /dev/null
++++ b/internal/fsutil/private_other.go
+@@ -0,0 +1,8 @@
++//go:build !windows
++
++package fsutil
++
++import "os"
++
++func SetPrivateMode(path string, mode os.FileMode) error       { return os.Chmod(path, mode) }
++func SetPrivateFileMode(file *os.File, mode os.FileMode) error { return file.Chmod(mode) }
+diff --git a/internal/fsutil/private_windows.go b/internal/fsutil/private_windows.go
+new file mode 100644
+index 00000000..1713a04a
+--- /dev/null
++++ b/internal/fsutil/private_windows.go
+@@ -0,0 +1,83 @@
++//go:build windows
++
++package fsutil
++
++import (
++	"fmt"
++	"golang.org/x/sys/windows"
++	"os"
++	"runtime"
++)
++
++var reopenPrivateFile = windows.NewLazySystemDLL("kernel32.dll").NewProc("ReOpenFile")
++
++// SetPrivateMode installs a protected owner/System/Administrators DACL. Windows
++// mode bits do not enforce POSIX 0600/0700; other modes are rejected.
++func SetPrivateMode(path string, mode os.FileMode) error {
++	if mode.Perm() != 0600 && mode.Perm() != 0700 {
++		return fmt.Errorf("unsupported private mode")
++	}
++	name, err := windows.UTF16PtrFromString(path)
++	if err != nil {
++		return err
++	}
++	handle, err := windows.CreateFile(name, windows.WRITE_DAC|windows.READ_CONTROL|windows.FILE_READ_ATTRIBUTES, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
++	if err != nil {
++		return err
++	}
++	defer windows.CloseHandle(handle)
++	return securePrivateHandle(handle)
++}
++
++// ReOpenFile binds WRITE_DAC to the existing object, even if its name changes.
++// The borrowed Go descriptor remains open and owned by the caller.
++func SetPrivateFileMode(file *os.File, mode os.FileMode) error {
++	if mode.Perm() != 0600 && mode.Perm() != 0700 {
++		return fmt.Errorf("unsupported private mode")
++	}
++	handle, _, err := reopenPrivateFile.Call(file.Fd(), uintptr(windows.WRITE_DAC|windows.READ_CONTROL|windows.FILE_READ_ATTRIBUTES), uintptr(windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE), uintptr(windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT))
++	runtime.KeepAlive(file)
++	if windows.Handle(handle) == windows.InvalidHandle {
++		return err
++	}
++	defer windows.CloseHandle(windows.Handle(handle))
++	return securePrivateHandle(windows.Handle(handle))
++}
++
++func securePrivateHandle(handle windows.Handle) error {
++	var facts windows.ByHandleFileInformation
++	if err := windows.GetFileInformationByHandle(handle, &facts); err != nil {
++		return err
++	}
++	if facts.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
++		return fmt.Errorf("private path is a reparse point")
++	}
++	token, err := windows.GetCurrentProcessToken().GetTokenUser()
++	if err != nil {
++		return err
++	}
++	current, err := windows.GetSecurityInfo(handle, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
++	if err != nil {
++		return err
++	}
++	owner, _, err := current.Owner()
++	if err != nil {
++		return err
++	}
++	if owner == nil || !owner.Equals(token.User.Sid) {
++		return fmt.Errorf("private object is not owned by current user")
++	}
++	flags := ""
++	if facts.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0 {
++		flags = "OICI"
++	}
++	sd, err := windows.SecurityDescriptorFromString("D:P(A;" + flags + ";FA;;;" + token.User.Sid.String() + ")(A;" + flags + ";FA;;;SY)(A;" + flags + ";FA;;;BA)")
++	if err != nil {
++		return err
++	}
++	acl, _, err := sd.DACL()
++	if err != nil {
++		return err
++	}
++	return windows.SetSecurityInfo(handle, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil)
++}
+diff --git a/internal/fsutil/write.go b/internal/fsutil/write.go
+index ff1dc57c..481c36b9 100644
+--- a/internal/fsutil/write.go
++++ b/internal/fsutil/write.go
+@@ -12,7 +12,7 @@ func WritePrivateFile(path string, data []byte) error {
+ 	if err != nil {
+ 		return fmt.Errorf("open private file: %w", err)
+ 	}
+-	chmodErr := f.Chmod(0o600)
++	chmodErr := SetPrivateFileMode(f, 0o600)
+ 	if chmodErr == nil {
+ 		chmodErr = f.Truncate(0)
+ 	}
+@@ -55,7 +55,7 @@ func WritePrivateFileAtomic(path string, data []byte) error {
+ 		}
+ 	}()
+ 
+-	writeErr := f.Chmod(0o600)
++	writeErr := SetPrivateFileMode(f, 0o600)
+ 	if writeErr == nil {
+ 		n, err := f.Write(data)
+ 		if err == nil && n != len(data) {
+diff --git a/internal/sqliteutil/files.go b/internal/sqliteutil/files.go
+index 9f5d33dd..9e655a4a 100644
+--- a/internal/sqliteutil/files.go
++++ b/internal/sqliteutil/files.go
+@@ -2,6 +2,7 @@ package sqliteutil
+ 
+ import (
+ 	"fmt"
++	"github.com/openclaw/wacli/internal/fsutil"
+ 	"net/url"
+ 	"os"
+ 	"path/filepath"
+@@ -12,7 +13,7 @@ import (
+ func ChmodFiles(path string, mode os.FileMode) error {
+ 	for _, suffix := range []string{"", "-wal", "-shm"} {
+ 		p := path + suffix
+-		if err := os.Chmod(p, mode); err != nil && !os.IsNotExist(err) {
++		if err := fsutil.SetPrivateMode(p, mode); err != nil && !os.IsNotExist(err) {
+ 			return fmt.Errorf("chmod %s: %w", filepath.Base(p), err)
+ 		}
+ 	}
+diff --git a/internal/sqliteutil/files_test.go b/internal/sqliteutil/files_test.go
+index 22b3d800..34d91440 100644
+--- a/internal/sqliteutil/files_test.go
++++ b/internal/sqliteutil/files_test.go
+@@ -1,6 +1,7 @@
+ package sqliteutil
+ 
+ import (
++	"github.com/openclaw/wacli/internal/testdata/testsupport"
+ 	"os"
+ 	"path/filepath"
+ 	"strings"
+@@ -25,9 +26,7 @@ func TestChmodFiles(t *testing.T) {
+ 		if err != nil {
+ 			t.Fatalf("Stat %s: %v", p, err)
+ 		}
+-		if got := info.Mode().Perm(); got != 0o600 {
+-			t.Fatalf("%s mode = %04o, want 0600", filepath.Base(p), got)
+-		}
++		testsupport.AssertPrivateMode(t, p, info, 0600)
+ 	}
+ }
+ 
+diff --git a/internal/store/db_mode_other_test.go b/internal/store/db_mode_other_test.go
+new file mode 100644
+index 00000000..54bc24cf
+--- /dev/null
++++ b/internal/store/db_mode_other_test.go
+@@ -0,0 +1,14 @@
++//go:build !windows
++
++package store
++
++import (
++	"syscall"
++	"testing"
++)
++
++func setDBTestUmask(t *testing.T) {
++	t.Helper()
++	old := syscall.Umask(0022)
++	t.Cleanup(func() { syscall.Umask(old) })
++}
+diff --git a/internal/store/db_mode_windows_test.go b/internal/store/db_mode_windows_test.go
+new file mode 100644
+index 00000000..68b0d009
+--- /dev/null
++++ b/internal/store/db_mode_windows_test.go
+@@ -0,0 +1,8 @@
++//go:build windows
++
++package store
++
++import "testing"
++
++// Windows privacy is asserted through the actual DACL, not an unsupported umask.
++func setDBTestUmask(t *testing.T) { t.Helper() }
+diff --git a/internal/store/db_test.go b/internal/store/db_test.go
+index 0f37cb1d..6d43eda1 100644
+--- a/internal/store/db_test.go
++++ b/internal/store/db_test.go
+@@ -1,18 +1,17 @@
+ package store
+ 
+ import (
++	"github.com/openclaw/wacli/internal/testdata/testsupport"
+ 	"os"
+ 	"path/filepath"
+ 	"strings"
+-	"syscall"
+ 	"testing"
+ )
+ 
+ func TestDBFilePermissions(t *testing.T) {
+ 	dir := t.TempDir()
+ 	path := filepath.Join(dir, "test.db")
+-	old := syscall.Umask(0o022)
+-	defer syscall.Umask(old)
++	setDBTestUmask(t)
+ 
+ 	db, err := Open(path)
+ 	if err != nil {
+@@ -24,9 +23,7 @@ func TestDBFilePermissions(t *testing.T) {
+ 	if err != nil {
+ 		t.Fatalf("Stat: %v", err)
+ 	}
+-	if got := info.Mode().Perm(); got != 0o600 {
+-		t.Fatalf("DB mode = %04o, want 0600", got)
+-	}
++	testsupport.AssertPrivateMode(t, path, info, 0600)
+ }
+ 
+ func TestOpenUsesExactPercentEscapedPath(t *testing.T) {
+diff --git a/internal/testdata/testsupport/private_other.go b/internal/testdata/testsupport/private_other.go
+new file mode 100644
+index 00000000..757cefd7
+--- /dev/null
++++ b/internal/testdata/testsupport/private_other.go
+@@ -0,0 +1,15 @@
++//go:build !windows
++
++package testsupport
++
++import (
++	"os"
++	"testing"
++)
++
++func AssertPrivateMode(t *testing.T, path string, info os.FileInfo, mode os.FileMode) {
++	t.Helper()
++	if got := info.Mode().Perm(); got != mode {
++		t.Fatalf("%s mode=%04o, want %04o", path, got, mode)
++	}
++}
+diff --git a/internal/testdata/testsupport/private_windows.go b/internal/testdata/testsupport/private_windows.go
+new file mode 100644
+index 00000000..f4b8e906
+--- /dev/null
++++ b/internal/testdata/testsupport/private_windows.go
+@@ -0,0 +1,43 @@
++//go:build windows
++
++package testsupport
++
++import (
++	"golang.org/x/sys/windows"
++	"os"
++	"strings"
++	"testing"
++)
++
++func AssertPrivateMode(t *testing.T, path string, _ os.FileInfo, _ os.FileMode) {
++	t.Helper()
++	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
++	if err != nil {
++		t.Fatal(err)
++	}
++	control, _, err := sd.Control()
++	if err != nil || control&windows.SE_DACL_PROTECTED == 0 {
++		t.Fatalf("unprotected private DACL: %s %v", sd.String(), err)
++	}
++	token, err := windows.GetCurrentProcessToken().GetTokenUser()
++	if err != nil {
++		t.Fatal(err)
++	}
++	text := sd.String()
++	start := strings.Index(text, "(")
++	if start < 0 {
++		t.Fatalf("missing ACL: %s", text)
++	}
++	allowed := map[string]bool{token.User.Sid.String(): true, "SY": true, "BA": true}
++	seen := map[string]bool{}
++	for _, entry := range strings.Split(strings.TrimSuffix(text[start:], ")"), ")(") {
++		parts := strings.Split(strings.TrimPrefix(entry, "("), ";")
++		if len(parts) != 6 || parts[0] != "A" || parts[2] != "FA" || !allowed[parts[5]] || seen[parts[5]] {
++			t.Fatalf("unexpected private ACL: %s", text)
++		}
++		seen[parts[5]] = true
++	}
++	if len(seen) != 3 {
++		t.Fatalf("incomplete private ACL: %s", text)
++	}
++}

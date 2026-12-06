@@ -1,0 +1,1 @@
+10231023e49beb9d4046f1486f82b9b958364df230913bd69579c62bb0ac0e97  wacli_0.19.0-brief.6_universal_darwin_all.tar.gz

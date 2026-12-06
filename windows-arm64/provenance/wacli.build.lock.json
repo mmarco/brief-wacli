@@ -1,0 +1,228 @@
+{
+  "schema": 1,
+  "target": "win32-arm64",
+  "repository": "mmarco/wacli",
+  "sourceCommit": "3aeaf6ae1a55f8b58b340b6eb2f785b1333ac649",
+  "sourceTree": "6733bb64a3b0556009b62456a19188d19939b88f",
+  "sourceManifest": "resources/windows-helpers/wacli.source.lock.json",
+  "patch": {
+    "path": "resources/windows-helpers/wacli-win32-arm64.patch",
+    "sha256": "70bbdb0eb27df473f36b79e284f52386950c853f688852e4c0923d6b1fe2b9fe"
+  },
+  "toolchainLock": "resources/windows-helper-toolchain.lock.json",
+  "goRelativePath": "tools/go/1.27.3/go/bin/go.exe",
+  "ccRelativePath": "tools/llvm-mingw/20261006/llvm-mingw-20261006-ucrt-aarch64/bin/aarch64-w64-mingw32-clang.exe",
+  "cxxRelativePath": "tools/llvm-mingw/20261006/llvm-mingw-20261006-ucrt-aarch64/bin/aarch64-w64-mingw32-clang++.exe",
+  "module": "./cmd/wacli",
+  "binaryRelativePath": "wacli.exe",
+  "version": "0.19.0-brief.5",
+  "ldflags": "-s -w -linkmode=external -extldflags=-Wl,--no-insert-timestamp -X main.version=0.19.0-brief.5 -X main.releaseLinkerSetting=wacli-release-linker-version=[0.19.0-brief.5]",
+  "executableSha256": "ab6578a62ed3913fad964738782a5160e8d9452ac872856c419dd4551a5c3a9c",
+  "distribution": "private-github-release",
+  "publication": {
+    "status": "published-prerelease",
+    "url": "https://github.com/mmarco/wacli/releases/tag/brief-v0.19.0.5-windows-arm64-70bbdb0e",
+    "releaseId": 419065170,
+    "publishedAt": "2026-10-21T02:07:00Z",
+    "archiveSha256": "53532317c968c0646dec03b66b72b453cf48baeec9943400cfb4f53b73ec5e6a",
+    "releaseBuildReceiptSha256": "39fea48fd7fec660839b3605f699241d0a70bb4717634caf0483c177570c5357",
+    "note": "The attached build receipt is the unchanged prepublication build record; this lock adds verified hosting metadata. SHA-256 pins are the trust anchor; assets must never be replaced."
+  },
+  "patchedFiles": [
+    {
+      "path": "cmd/wacli/brief_adapter_test.go",
+      "size": 12585,
+      "sha": "77594b3e9fa8dac223bc48241d7432df4a3c7963"
+    },
+    {
+      "path": "cmd/wacli/brief_erase_test.go",
+      "size": 14654,
+      "sha": "ce2406dc2efc4316cc18a6c4caf76cf6c57324c3"
+    },
+    {
+      "path": "cmd/wacli/brief_file_unix.go",
+      "size": 821,
+      "sha": "f6223fc789c104c12d93b1b25d176b9a53c7f8ad"
+    },
+    {
+      "path": "cmd/wacli/brief_file_windows.go",
+      "size": 5935,
+      "sha": "a53dbf5b9a20659ad2d6f474c57521e5f94daab3"
+    },
+    {
+      "path": "cmd/wacli/brief_provider.go",
+      "size": 9098,
+      "sha": "706dccf8d633b6735d01ac7997222e5c3bd62f61"
+    },
+    {
+      "path": "cmd/wacli/brief_provider_identity_unix_test.go",
+      "size": 2247,
+      "sha": "b6688e057f18d57bb2a2ba16fb0e56de6ad08b3c"
+    },
+    {
+      "path": "cmd/wacli/brief_provider_identity_windows_test.go",
+      "size": 724,
+      "sha": "0ac976414f8107fbd92e8f13d56744f801a758a0"
+    },
+    {
+      "path": "cmd/wacli/brief_test.go",
+      "size": 3636,
+      "sha": "e452cb95e628bd446779fa8722d3757f6bdc6a05"
+    },
+    {
+      "path": "cmd/wacli/messages_read.go",
+      "size": 11156,
+      "sha": "9a9f83b51f50d212014ad3a44904b9f421937a8f"
+    },
+    {
+      "path": "cmd/wacli/messages_test.go",
+      "size": 22116,
+      "sha": "979179bc5ef2088986d552f2db7d6362ef537b0c"
+    },
+    {
+      "path": "cmd/wacli/root_test.go",
+      "size": 3706,
+      "sha": "439e2e70599fb7e858e0203f052a4e46eca6e985"
+    },
+    {
+      "path": "cmd/wacli/send_helpers_test.go",
+      "size": 9600,
+      "sha": "928276b6bdbc70a895ed44def4441ddd0f7fe1d7"
+    },
+    {
+      "path": "internal/app/heartbeat_test.go",
+      "size": 8285,
+      "sha": "83c094412cab821550105975afbda013dfb48dc8"
+    },
+    {
+      "path": "internal/briefops/execute_test.go",
+      "size": 6329,
+      "sha": "7698564cadf55caa033cc2934ce120e659bcfbe1"
+    },
+    {
+      "path": "internal/briefops/ledger_test.go",
+      "size": 5969,
+      "sha": "bb450ddcd789517e1fe4a47f0e0660a08c6cd575"
+    },
+    {
+      "path": "internal/briefops/protocol.go",
+      "size": 6719,
+      "sha": "487e457dd6e884859098ac24b43c2a524a913b52"
+    },
+    {
+      "path": "internal/briefops/protocol_test.go",
+      "size": 4840,
+      "sha": "eb7e502da30f644c1bca7b203f52eba75a6f64a2"
+    },
+    {
+      "path": "internal/config/config.go",
+      "size": 7346,
+      "sha": "8a03a57c4bd6251cf813f997e495dab5d22ebabd"
+    },
+    {
+      "path": "internal/config/config_test.go",
+      "size": 6194,
+      "sha": "22a63f1c6052251b72b6089091f7eb18ef1de0ee"
+    },
+    {
+      "path": "internal/fsutil/permissions.go",
+      "size": 1342,
+      "sha": "f5a59f1dc288e369bb2e2e96a0650038c78cfa41"
+    },
+    {
+      "path": "internal/fsutil/permissions_test.go",
+      "size": 4918,
+      "sha": "30d2fa3dc93bda1a527e02baf0d38111c8674fc4"
+    },
+    {
+      "path": "internal/fsutil/write.go",
+      "size": 1682,
+      "sha": "481c36b9269804834d7bfa24e76465854ccaf0a4"
+    },
+    {
+      "path": "internal/sqliteutil/files.go",
+      "size": 1052,
+      "sha": "9e655a4a01d8d006179cdb87b37a195ba33df6f3"
+    },
+    {
+      "path": "internal/sqliteutil/files_test.go",
+      "size": 2331,
+      "sha": "34d914405b6c954ba97a942cdf5a23f70188a582"
+    },
+    {
+      "path": "internal/store/db_test.go",
+      "size": 3663,
+      "sha": "6d43eda15b9fa8cea0dc1f472d197c9ba9bf168a"
+    },
+    {
+      "path": "cmd/wacli/windows_file_open_test.go",
+      "size": 2089,
+      "sha": "a3f05c8076a0c28d90cc0e811dd77d8e32dc23df"
+    },
+    {
+      "path": "cmd/wacli/windows_native_contract_test.go",
+      "size": 4782,
+      "sha": "103c820bf2945d48e168ebdc2dbf0541ebc37431"
+    },
+    {
+      "path": "internal/briefops/identity_number_other.go",
+      "size": 360,
+      "sha": "330b050cea3b6642a17012a039f402c34c8f5367"
+    },
+    {
+      "path": "internal/briefops/identity_number_windows.go",
+      "size": 247,
+      "sha": "ae1f62232d2083f913eabb91575c6830085ce887"
+    },
+    {
+      "path": "internal/briefops/test_path_test.go",
+      "size": 175,
+      "sha": "9b98bc8d86bd0c353af90f61372f8dabc4525514"
+    },
+    {
+      "path": "internal/briefops/windows_identity_test.go",
+      "size": 1238,
+      "sha": "676c81ee06063d66b98d76b2bde6dd930f68b0c6"
+    },
+    {
+      "path": "internal/fsutil/permissions_adversarial_windows_test.go",
+      "size": 2112,
+      "sha": "212a8ced28b9a95be6baab67f3e2668376a573f8"
+    },
+    {
+      "path": "internal/fsutil/permissions_windows_test.go",
+      "size": 3763,
+      "sha": "3e6aeb95493e17067fa2571d7ca6c7fdb8ab1d0a"
+    },
+    {
+      "path": "internal/fsutil/private_other.go",
+      "size": 236,
+      "sha": "36b49a8744a0508981ce31d36a16560c09c76a65"
+    },
+    {
+      "path": "internal/fsutil/private_windows.go",
+      "size": 3048,
+      "sha": "1713a04aee7b15fe08720428fd8ce25be47278d6"
+    },
+    {
+      "path": "internal/store/db_mode_other_test.go",
+      "size": 190,
+      "sha": "54bc24cf475480493a59b5438d08989e4febd75e"
+    },
+    {
+      "path": "internal/store/db_mode_windows_test.go",
+      "size": 184,
+      "sha": "68b0d009173c5ca089524847ac53f50794260e03"
+    },
+    {
+      "path": "internal/testdata/testsupport/private_other.go",
+      "size": 276,
+      "sha": "757cefd762dd6e0a4bbcd9548655a01f1e580a94"
+    },
+    {
+      "path": "internal/testdata/testsupport/private_windows.go",
+      "size": 1222,
+      "sha": "f4b8e90628e23c23e767b6e79a051e0b4fdd96c2"
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "_comment": "Brief-owned private wacli extension, https://github.com/mmarco/wacli, based on upstream v0.19.0 (b87e6178b7b1e571ce2821ab516039cfa0c6ecf6), reviewed source bca6d4c0bdff7c6bc6739e8e7d5cd00e45238dc1 (the Windows ARM64 artifact stays at 3aeaf6ae1a55f8b58b340b6eb2f785b1333ac649, brief-v0.19.0.5, without the reaction kind). The universal macOS binary is locally built with sqlite_fts5 and ad-hoc signed; sha256 is the trust anchor, with no upstream teamId claim. The authenticated gh CLI downloads this private release. wacli needs no macOS privacy (TCC) grant and is NOT embedded in Brief-Dev.app (D90); dev uses resources/wacli/wacli and packaged builds use extraResources.",
+  "_upgrade": "Build and review the owned helper patch, publish an immutable private release, then update version, sourceCommit, githubRelease tag/asset, url and sha256 together from its checksums.txt. Run `npm run install:wacli`, capture schema with `node scripts/capture-wacli-schema.mjs --helper-source /path/to/reviewed/wacli`, verify WACLI_SCHEMA_VERSION and BRIEF_SCHEMA_VERSION in src/connectors/whatsapp/schema.ts, and re-check the explicit acquisition/Brief command surfaces in wacli-client.ts. Offline capture derives base schema from the installed release and source-validates the extension through the exact sourceCommit; compare the initialized released ledger during approved isolated live acceptance. Never replace a release asset in place.",
+  "name": "wacli",
+  "version": "brief-v0.19.0.6",
+  "buildVersion": "0.19.0-brief.6",
+  "sourceCommit": "bca6d4c0bdff7c6bc6739e8e7d5cd00e45238dc1",
+  "executableSha256": "42d0d18b2b50ff26ec7b24e2cccc628b181ac82979d609e6c9f175b0784e6a42",
+  "sourceArchiveSha256": "83289fa0ac0e6bf2be282799330598947ff2f3067a8f2d47871c7d2e94942cd5",
+  "url": "https://github.com/mmarco/wacli/releases/download/brief-v0.19.0.6/wacli_0.19.0-brief.6_universal_darwin_all.tar.gz",
+  "githubRelease": {
+    "repo": "mmarco/wacli",
+    "tag": "brief-v0.19.0.6",
+    "asset": "wacli_0.19.0-brief.6_universal_darwin_all.tar.gz"
+  },
+  "sha256": "10231023e49beb9d4046f1486f82b9b958364df230913bd69579c62bb0ac0e97",
+  "platform": "darwin",
+  "archive": "tar.gz",
+  "binaryRelativePath": "wacli",
+  "skipEnv": "BRIEF_SKIP_WACLI_INSTALL",
+  "artifacts": {
+    "win32-arm64": {
+      "target": "win32-arm64",
+      "binaryRelativePath": "wacli.exe",
+      "sourceCommit": "3aeaf6ae1a55f8b58b340b6eb2f785b1333ac649",
+      "patchSha256": "70bbdb0eb27df473f36b79e284f52386950c853f688852e4c0923d6b1fe2b9fe",
+      "executableSha256": "ab6578a62ed3913fad964738782a5160e8d9452ac872856c419dd4551a5c3a9c",
+      "sourceArchiveRecipe": 2,
+      "sourceArchiveSha256": "f826142340a7601aca84dddd475a81c9ddd06c05e068da1cf7a55cbf64e5fb6a",
+      "legacySourceArchiveSha256s": ["e0aec8640cedde3296d0ddd958164b2266bd06eb2c07b3c06129663c11735664"],
+      "sourceBuild": "resources/windows-helpers/wacli.build.lock.json",
+      "distribution": "private-github-release",
+      "archive": "zip",
+      "archiveSha256": "53532317c968c0646dec03b66b72b453cf48baeec9943400cfb4f53b73ec5e6a",
+      "cacheRelativeArchivePath": "cache/helpers/wacli/ab6578a62ed3913fad964738782a5160e8d9452ac872856c419dd4551a5c3a9c/win32-arm64/wacli_0.19.0-brief.5_windows_arm64_70bbdb0e.zip",
+      "url": "https://github.com/mmarco/wacli/releases/download/brief-v0.19.0.5-windows-arm64-70bbdb0e/wacli_0.19.0-brief.5_windows_arm64_70bbdb0e.zip",
+      "githubRelease": {
+        "repo": "mmarco/wacli",
+        "tag": "brief-v0.19.0.5-windows-arm64-70bbdb0e",
+        "asset": "wacli_0.19.0-brief.5_windows_arm64_70bbdb0e.zip"
+      }
+    }
+  }
+}
