@@ -1,6 +1,8 @@
 # wacli for Brief
 
-This repository contains the version of the WhatsApp CLI that [Brief](https://github.com/mmarco/brief) uses. The [Brief helper lock](https://github.com/mmarco/brief/blob/main/wacli.lock.json) pins a separate release for each platform. From a Brief checkout, run `npm run install:wacli` to download and verify the helper automatically. For a manual download, use the commands for your platform in an empty directory. Both releases are public.
+Brief 1.110 connects to WhatsApp through WhatsApp Web in a Brief-owned Chrome profile. To connect an account, open Settings in Brief and choose WhatsApp. [Current setup guide](https://mmarco.github.io/brief/platform-setup.html)
+
+This repository preserves the helper releases used by older versions of Brief. For those checkouts, consult the [public 1.102 helper lock](https://github.com/mmarco/brief/blob/804da98bd52f035ae81677506c9c61c11e779aab/wacli.lock.json). The commands below download and verify the historical releases.
 
 ## macOS
 
@@ -14,7 +16,7 @@ curl -fL -o "$archive" "$release/$archive" &&
   shasum -a 256 -c checksums.txt
 ```
 
-For packaging, the same release also provides the source input. Run this in the same shell to verify it against the source SHA-256 in Brief’s lock.
+To rebuild a historical package, use the source input from the same release. Run this in the same shell to verify its SHA-256 against the archived lock.
 
 ```sh
 source_archive='wacli-bca6d4c0bdff7c6bc6739e8e7d5cd00e45238dc1-source-input.tar.gz'
@@ -46,7 +48,7 @@ foreach ($file in $files) {
 
 ## Source and build records
 
-| Platform | Source used by Brief | Build records |
+| Platform | Source used by the historical package | Build records |
 | --- | --- | --- |
 | macOS | [Source tree](macos/source/) at `bca6d4c0bdff7c6bc6739e8e7d5cd00e45238dc1` | [Helper lock and release checksum](macos/provenance/) |
 | Windows ARM64 | [Patched source tree](windows-arm64/source/) based on `3aeaf6ae1a55f8b58b340b6eb2f785b1333ac649` | [Base source manifest, patch and build lock](windows-arm64/provenance/) · [Rebuild instructions](windows-arm64/provenance/REPRODUCE-windows-arm64.md) |
